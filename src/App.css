@@ -1842,3 +1842,97 @@ textarea {
     transform: translateX(0) !important;
   }
 }
+
+
+/* Wallet management */
+.wallet-total-card {
+  padding: 25px 28px;
+  border-radius: 16px;
+  background: linear-gradient(115deg, #123650, #087f79);
+  color: white;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 0 22px;
+  box-shadow: 0 12px 28px rgba(8, 100, 95, .13);
+}
+.wallet-total-card span { color: #c6e8e2; font-size: 13px; }
+.wallet-total-card strong { font-size: 29px; letter-spacing: -.4px; }
+.wallet-total-card small { color: #d5eeea; font-size: 11px; }
+.wallet-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+  gap: 16px;
+}
+.wallet-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  background: linear-gradient(150deg, #fff, #f9fcfd);
+  box-shadow: var(--shadow-sm);
+}
+.wallet-card-top, .wallet-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wallet-card-icon {
+  width: 43px;
+  height: 43px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #e8f5f2;
+  color: var(--teal);
+}
+.wallet-type-label {
+  display: block;
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.wallet-card h3 {
+  margin: 3px 0 12px;
+  color: #2d4357;
+  font-size: 16px;
+}
+.wallet-balance {
+  display: block;
+  color: #087f79;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.wallet-card > small {
+  display: block;
+  margin-top: 7px;
+  color: #92a0ad;
+  font-size: 11px;
+}
+.wallet-empty {
+  background: #f8fafc;
+  border: 1px dashed #dce5eb;
+  border-radius: 12px;
+}
+.wallet-tip {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border-radius: 11px;
+  background: #eff8f6;
+  color: #55716f;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.wallet-tip strong { color: #087f79; }
+.wallet-form-hint {
+  margin: 8px 0 0;
+  color: #8796a6;
+  font-size: 11px;
+  line-height: 1.6;
+}
+@media (max-width: 640px) {
+  .wallet-total-card { padding: 21px; }
+  .wallet-total-card strong { font-size: 25px; }
+  .wallet-grid { grid-template-columns: 1fr; }
+}

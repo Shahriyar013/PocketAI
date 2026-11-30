@@ -14,8 +14,8 @@ import {
 import './App.css'
 import { supabase } from './lib/supabase'
 const initialCategories = {
-  income: ['বেতন', 'ব্যবসা', 'ফ্রিল্যান্সিং', 'অন্যান্য আয়'],
-  expense: ['খাবার', 'যাতায়াত', 'কেনাকাটা', 'বিল', 'শিক্ষা', 'অন্যান্য ব্যয়']
+  income: ['বেতন', 'ব্যবসা', 'ফ্রিল্যান্সিং', 'বাসা থেকে টাকা', 'ধার নেওয়া', 'ধার ফেরত পাওয়া', 'অন্যান্য আয়'],
+  expense: ['খাবার', 'যাতায়াত', 'কেনাকাটা', 'বিল', 'শিক্ষা', 'বাইরের খরচ', 'বাসায় টাকা পাঠানো', 'ধার দেওয়া', 'ধার ফেরত দেওয়া', 'অন্যান্য ব্যয়']
 }
 const money = value => new Intl.NumberFormat('bn-BD', {
   style: 'currency',
@@ -60,6 +60,14 @@ function App() {
   const [authError, setAuthError] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
   const [transactions, setTransactions] = useState([])
+  const [wallets, setWallets] = useState([])
+  const [walletTransfers, setWalletTransfers] = useState([])
+  const [showTransfer, setShowTransfer] = useState(false)
+  const [editingTransferId, setEditingTransferId] = useState(null)
+  const [transferForm, setTransferForm] = useState({ fromWalletId: '', toWalletId: '', amount: '', date: today, note: '' })
+  const [showWallet, setShowWallet] = useState(false)
+  const [editingWalletId, setEditingWalletId] = useState(null)
+  const [walletForm, setWalletForm] = useState({ name: '', wallet_type: 'cash', opening_balance: '0' })
   const [budgets, setBudgets] = useState([])
   const [goals, setGoals] = useState([])
   const [recurringTransactions, setRecurringTransactions] = useState([])
@@ -91,7 +99,8 @@ function App() {
     type: 'expense',
     category: 'খাবার',
     amount: '',
-    date: today
+    date: today,
+    walletId: ''
   })
   const [budgetForm, setBudgetForm] = useState({
     category: 'খাবার',
@@ -138,6 +147,8 @@ function App() {
   useEffect(() => {
     if (!session?.user) {
       setTransactions([])
+      setWallets([])
+      setWalletTransfers([])
       setBudgets([])
       setGoals([])
       setRecurringTransactions([])
@@ -147,7 +158,7 @@ function App() {
     async function loadCloudData() {
       setDataLoading(true)
       const userId = session.user.id
-      const [txResult, budgetResult, goalResult, recurringResult] = await Promise.all([
+      const [txResult, budgetResult, goalResult, recurringResult, walletResult, transferResult] = await Promise.all([
         supabase
           .from('transactions')
           .select('*')
@@ -167,11 +178,21 @@ function App() {
           .from('recurring_transactions')
           .select('*')
           .eq('user_id', userId)
-          .order('next_due_date', { ascending: true })
+          .order('next_due_date', { ascending: true }),
+        supabase
+          .from('wallets')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('wallet_transfers')
+          .select('*')
+          .eq('user_id', userId)
+          .order('transfer_date', { ascending: false })
       ])
       if (!active) return
       const firstError =
-        txResult.error || budgetResult.error || goalResult.error || recurringResult.error
+        txResult.error || budgetResult.error || goalResult.error || recurringResult.error || walletResult.error || transferResult.error
       if (firstError) {
         notify(`ডেটা লোড করা যায়নি: ${firstError.message}`)
       } else {
@@ -181,7 +202,8 @@ function App() {
           type: row.type,
           category: row.category || 'অন্যান্য',
           amount: Number(row.amount),
-          date: row.transaction_date
+          date: row.transaction_date,
+          walletId: row.wallet_id || ''
         })))
         setBudgets((budgetResult.data || []).map(row => ({
           id: row.id,
@@ -199,6 +221,16 @@ function App() {
           category: row.category, amount: Number(row.amount),
           frequency: row.frequency, next_due_date: row.next_due_date,
           is_active: row.is_active
+        })))
+        setWallets((walletResult.data || []).map(row => ({
+          id: row.id,
+          name: row.name,
+          wallet_type: row.wallet_type,
+          opening_balance: Number(row.opening_balance || 0)
+        })))
+        setWalletTransfers((transferResult.data || []).map(row => ({
+          id: row.id, fromWalletId: row.from_wallet_id, toWalletId: row.to_wallet_id,
+          amount: Number(row.amount), date: row.transfer_date, note: row.note || ''
         })))
       }
       setDataLoading(false)
@@ -281,7 +313,8 @@ function App() {
       type: 'expense',
       category: 'খাবার',
       amount: '',
-      date: today
+      date: today,
+      walletId: wallets[0]?.id || ''
     })
     setShowTransaction(true)
   }
@@ -293,7 +326,8 @@ function App() {
       type: t.type,
       category: t.category,
       amount: String(t.amount),
-      date: t.date
+      date: t.date,
+      walletId: t.walletId || ''
     })
     setShowTransaction(true)
   }
@@ -329,7 +363,8 @@ function App() {
           type: form.type,
           category: form.category,
           amount,
-          transaction_date: form.date
+          transaction_date: form.date,
+          wallet_id: form.walletId || null
         })
         .eq('id', editingTransactionId)
         .eq('user_id', session.user.id)
@@ -347,7 +382,8 @@ function App() {
               type: data.type,
               category: data.category,
               amount: Number(data.amount),
-              date: data.transaction_date
+              date: data.transaction_date,
+              walletId: data.wallet_id || ''
             }
           : t
       ))
@@ -361,7 +397,8 @@ function App() {
           type: form.type,
           category: form.category,
           amount,
-          transaction_date: form.date
+          transaction_date: form.date,
+          wallet_id: form.walletId || null
         })
         .select()
         .single()
@@ -375,7 +412,8 @@ function App() {
         type: data.type,
         category: data.category,
         amount: Number(data.amount),
-        date: data.transaction_date
+        date: data.transaction_date,
+        walletId: data.wallet_id || ''
       }, ...prev])
       notify('লেনদেন Cloud-এ সংরক্ষণ হয়েছে!')
     }
@@ -384,7 +422,8 @@ function App() {
       type: 'expense',
       category: 'খাবার',
       amount: '',
-      date: today
+      date: today,
+      walletId: wallets[0]?.id || ''
     })
     setEditingTransactionId(null)
     setShowTransaction(false)
@@ -403,6 +442,76 @@ function App() {
     }
     setTransactions(prev => prev.filter(t => t.id !== id))
     notify('লেনদেন মুছে ফেলা হয়েছে।')
+  }
+  // WALLET MANAGEMENT
+  function openAddWallet() {
+    setEditingWalletId(null)
+    setWalletForm({ name: '', wallet_type: 'cash', opening_balance: '0' })
+    setShowWallet(true)
+  }
+  function openEditWallet(wallet) {
+    setEditingWalletId(wallet.id)
+    setWalletForm({
+      name: wallet.name,
+      wallet_type: wallet.wallet_type,
+      opening_balance: String(wallet.opening_balance)
+    })
+    setShowWallet(true)
+  }
+  async function saveWallet(e) {
+    e.preventDefault()
+    const openingBalance = Number(walletForm.opening_balance)
+    if (!isValidText(walletForm.name, 60)) {
+      notify('ওয়ালেটের নাম ১ থেকে ৬০ অক্ষরের মধ্যে লিখো।')
+      return
+    }
+    if (!Number.isFinite(openingBalance) || openingBalance < 0 || openingBalance > MAX_AMOUNT) {
+      notify('শুরুর ব্যালেন্স ০ থেকে ১,০০০,০০০,০০০ টাকার মধ্যে হতে হবে।')
+      return
+    }
+    if (!Object.prototype.hasOwnProperty.call(walletTypeLabels, walletForm.wallet_type)) {
+      notify('ওয়ালেটের ধরন সঠিক নয়।')
+      return
+    }
+    const payload = {
+      name: walletForm.name.trim(),
+      wallet_type: walletForm.wallet_type,
+      opening_balance: openingBalance
+    }
+    const result = editingWalletId
+      ? await supabase.from('wallets').update(payload).eq('id', editingWalletId).eq('user_id', session.user.id).select().single()
+      : await supabase.from('wallets').insert({ ...payload, user_id: session.user.id }).select().single()
+    if (result.error) {
+      notify(`ওয়ালেট সংরক্ষণ হয়নি: ${result.error.message}`)
+      return
+    }
+    const savedWallet = {
+      id: result.data.id,
+      name: result.data.name,
+      wallet_type: result.data.wallet_type,
+      opening_balance: Number(result.data.opening_balance || 0)
+    }
+    setWallets(current => editingWalletId
+      ? current.map(wallet => wallet.id === savedWallet.id ? savedWallet : wallet)
+      : [...current, savedWallet])
+    setShowWallet(false)
+    setEditingWalletId(null)
+    setWalletForm({ name: '', wallet_type: 'cash', opening_balance: '0' })
+    notify(editingWalletId ? 'ওয়ালেট পরিবর্তন হয়েছে।' : 'নতুন ওয়ালেট যোগ হয়েছে।')
+  }
+  async function deleteWallet(id) {
+    const wallet = wallets.find(item => item.id === id)
+    if (!wallet) return
+    if (!window.confirm(`“${wallet.name}” ওয়ালেটটি মুছে ফেলতে চাও? এর লেনদেনগুলো থাকবে, তবে কোনো ওয়ালেটের সাথে যুক্ত থাকবে না।`)) return
+    const { error } = await supabase.from('wallets').delete().eq('id', id).eq('user_id', session.user.id)
+    if (error) {
+      notify(`ওয়ালেট মুছে ফেলা যায়নি: ${error.message}`)
+      return
+    }
+    setWallets(current => current.filter(item => item.id !== id))
+    setTransactions(current => current.map(item => item.walletId === id ? { ...item, walletId: '' } : item))
+    if (form.walletId === id) setForm(current => ({ ...current, walletId: '' }))
+    notify('ওয়ালেট মুছে ফেলা হয়েছে।')
   }
   // BUDGET ADD
   function openAddBudget() {
@@ -805,11 +914,9 @@ function App() {
       notify('PDF তৈরি করতে নতুন উইন্ডো খুলতে হবে। Browser popup allow করো।')
       return
     }
-    const totalIncome = transactions
-      .filter(t => t.type === 'income')
+    const totalIncome = reportIncomeTransactions
       .reduce((sum, t) => sum + Number(t.amount), 0)
-    const totalExpense = transactions
-      .filter(t => t.type === 'expense')
+    const totalExpense = reportExpenseTransactions
       .reduce((sum, t) => sum + Number(t.amount), 0)
     const escapeHTML = value => String(value ?? '').replace(/[&<>\"']/g, char => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
@@ -819,7 +926,7 @@ function App() {
           <tr>
             <td>${index + 1}</td>
             <td>${escapeHTML(t.title)}</td>
-            <td>${t.type === 'income' ? 'আয়' : 'ব্যয়'}</td>
+            <td>${['ধার নেওয়া','ধার ফেরত পাওয়া'].includes(t.category) ? 'ধার-সম্পর্কিত' : ['ধার দেওয়া','ধার ফেরত দেওয়া'].includes(t.category) ? 'ধার-সম্পর্কিত' : t.type === 'income' ? 'আয়' : 'ব্যয়'}</td>
             <td>${escapeHTML(t.category)}</td>
             <td class="amount">${escapeHTML(money(t.amount))}</td>
             <td>${escapeHTML(t.date)}</td>
@@ -855,7 +962,7 @@ function App() {
         <h1>📊 PocketAI — আর্থিক রিপোর্ট</h1>
         <p class="subtitle">রিপোর্ট তৈরির তারিখ: ${escapeHTML(getLocalDateString())}</p>
         <div class="summary">
-          <div class="summary-card"><span>মোট ব্যালেন্স</span><strong>${escapeHTML(money(totalIncome - totalExpense))}</strong></div>
+          <div class="summary-card"><span>মোট ব্যালেন্স</span><strong>${escapeHTML(money(totalIncome - totalExpense + wallets.reduce((sum, wallet) => sum + Number(wallet.opening_balance || 0), 0)))}</strong></div>
           <div class="summary-card"><span>মোট আয়</span><strong>${escapeHTML(money(totalIncome))}</strong></div>
           <div class="summary-card"><span>মোট ব্যয়</span><strong>${escapeHTML(money(totalExpense))}</strong></div>
         </div>
@@ -881,6 +988,7 @@ function App() {
   const pageNames = {
     dashboard: 'ড্যাশবোর্ড',
     transactions: 'লেনদেন',
+    wallets: 'ওয়ালেট ব্যবস্থাপনা',
     budgets: 'মাসিক বাজেট',
     savings: 'সঞ্চয়ের লক্ষ্য',
     reports: 'আর্থিক রিপোর্ট',
@@ -892,6 +1000,7 @@ function App() {
   const navigation = [
     { id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
     { id: 'transactions', label: 'লেনদেন', icon: ArrowLeftRight },
+    { id: 'wallets', label: 'ওয়ালেট', icon: Wallet },
     { id: 'budgets', label: 'মাসিক বাজেট', icon: Wallet },
     { id: 'savings', label: 'সঞ্চয়', icon: Target },
     { id: 'recurring', label: 'নিয়মিত লেনদেন', icon: CalendarDays },
@@ -916,7 +1025,7 @@ function App() {
         </div>
         <div className="transaction-info">
           <strong>{t.title}</strong>
-          <span>{t.category} · {t.date}</span>
+          <span>{t.category} · {t.date}{t.walletId ? ` · ${wallets.find(w => w.id === t.walletId)?.name || 'ওয়ালেট'}` : ''}</span>
         </div>
         <strong className={t.type === 'income' ? 'positive' : 'negative'}>
           {t.type === 'income' ? '+' : '−'}{money(t.amount)}
@@ -957,17 +1066,34 @@ function App() {
     () => transactions.filter(t => t.date.startsWith(month)),
     [transactions, month]
   )
-  const income = monthlyTransactions
-    .filter(t => t.type === 'income')
+  const nonIncomeCategories = ['ধার নেওয়া', 'ধার ফেরত পাওয়া']
+  const nonExpenseCategories = ['ধার দেওয়া', 'ধার ফেরত দেওয়া']
+  const reportIncomeTransactions = transactions.filter(t => t.type === 'income' && !nonIncomeCategories.includes(t.category))
+  const reportExpenseTransactions = transactions.filter(t => t.type === 'expense' && !nonExpenseCategories.includes(t.category))
+  const monthlyIncomeTransactions = monthlyTransactions.filter(t => t.type === 'income' && !nonIncomeCategories.includes(t.category))
+  const monthlyExpenseTransactions = monthlyTransactions.filter(t => t.type === 'expense' && !nonExpenseCategories.includes(t.category))
+  const loanBalancesByPerson = Object.values(transactions.reduce((acc, t) => {
+    if (!['ধার দেওয়া', 'ধার নেওয়া', 'ধার ফেরত পাওয়া', 'ধার ফেরত দেওয়া'].includes(t.category)) return acc
+    const person = (t.title || 'নাম দেওয়া হয়নি').trim().toLocaleLowerCase('bn-BD')
+    if (!acc[person]) acc[person] = { person: t.title.trim() || 'নাম দেওয়া হয়নি', lent: 0, returnedToYou: 0, borrowed: 0, repaidByYou: 0 }
+    if (t.category === 'ধার দেওয়া') acc[person].lent += Number(t.amount)
+    if (t.category === 'ধার ফেরত পাওয়া') acc[person].returnedToYou += Number(t.amount)
+    if (t.category === 'ধার নেওয়া') acc[person].borrowed += Number(t.amount)
+    if (t.category === 'ধার ফেরত দেওয়া') acc[person].repaidByYou += Number(t.amount)
+    return acc
+  }, {})).map(item => ({ ...item, receivable: Math.max(0, item.lent - item.returnedToYou), payable: Math.max(0, item.borrowed - item.repaidByYou) })).filter(item => item.receivable > 0 || item.payable > 0)
+  const receivableBalance = loanBalancesByPerson.reduce((sum, item) => sum + item.receivable, 0)
+  const payableBalance = loanBalancesByPerson.reduce((sum, item) => sum + item.payable, 0)
+  const income = monthlyIncomeTransactions
     .reduce((sum, t) => sum + Number(t.amount), 0)
-  const expense = monthlyTransactions
-    .filter(t => t.type === 'expense')
+  const expense = monthlyExpenseTransactions
     .reduce((sum, t) => sum + Number(t.amount), 0)
   // BUDGET ALERTS: category-wise spending for the selected month
   const budgetAlerts = budgets.map(budget => {
     const spent = monthlyTransactions
       .filter(t =>
         t.type === 'expense' &&
+        !nonExpenseCategories.includes(t.category) &&
         t.category === budget.category
       )
       .reduce((sum, t) => sum + Number(t.amount), 0)
@@ -1010,14 +1136,64 @@ function App() {
     setNotificationOpen(false)
     changePage('budgets')
   }
-  const balance = transactions.reduce(
-    (sum, t) => sum + (
-      t.type === 'income'
-        ? Number(t.amount)
-        : -Number(t.amount)
-    ),
-    0
-  )
+  const balance = wallets.reduce((sum, wallet) => sum + Number(wallet.opening_balance || 0), 0) +
+    transactions.reduce((sum, t) => sum + (
+      t.type === 'income' ? Number(t.amount) : -Number(t.amount)
+    ), 0)
+  const walletBalance = wallet => Number(wallet.opening_balance || 0) +
+    transactions.filter(t => t.walletId === wallet.id).reduce((sum, t) =>
+      sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0) +
+    walletTransfers.filter(t => t.toWalletId === wallet.id).reduce((sum, t) => sum + t.amount, 0) -
+    walletTransfers.filter(t => t.fromWalletId === wallet.id).reduce((sum, t) => sum + t.amount, 0)
+  function openTransfer() {
+    if (wallets.length < 2) { notify('ট্রান্সফারের জন্য কমপক্ষে দুটি ওয়ালেট তৈরি করো।'); return }
+    setEditingTransferId(null)
+    setTransferForm({ fromWalletId: wallets[0].id, toWalletId: wallets[1].id, amount: '', date: today, note: '' })
+    setShowTransfer(true)
+  }
+  function openEditTransfer(item) {
+    setEditingTransferId(item.id)
+    setTransferForm({ fromWalletId: item.fromWalletId || '', toWalletId: item.toWalletId || '', amount: String(item.amount), date: item.date, note: item.note || '' })
+    setShowTransfer(true)
+  }
+  async function saveTransfer(e) {
+    e.preventDefault()
+    const amount = Number(transferForm.amount)
+    if (!transferForm.fromWalletId || !transferForm.toWalletId || transferForm.fromWalletId === transferForm.toWalletId) {
+      notify('আলাদা দুটি ওয়ালেট নির্বাচন করো।'); return
+    }
+    if (!isValidAmount(amount) || !isValidDate(transferForm.date)) { notify('টাকার পরিমাণ ও তারিখ সঠিকভাবে দাও।'); return }
+    const source = wallets.find(w => w.id === transferForm.fromWalletId)
+    const oldTransfer = editingTransferId ? walletTransfers.find(t => t.id === editingTransferId) : null
+    const availableBalance = source ? walletBalance(source) + (oldTransfer?.fromWalletId === source.id ? Number(oldTransfer.amount) : 0) - (oldTransfer?.toWalletId === source.id ? Number(oldTransfer.amount) : 0) : 0
+    if (!source || availableBalance < amount) { notify('এই ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।'); return }
+    if (transferForm.note && !isValidText(transferForm.note, 120)) { notify('নোট সর্বোচ্চ ১২০ অক্ষরের হতে পারে।'); return }
+    const payload = { from_wallet_id: transferForm.fromWalletId, to_wallet_id: transferForm.toWalletId, amount, transfer_date: transferForm.date, note: transferForm.note.trim() || null }
+    const result = editingTransferId
+      ? await supabase.from('wallet_transfers').update(payload).eq('id', editingTransferId).eq('user_id', session.user.id).select().single()
+      : await supabase.from('wallet_transfers').insert({ ...payload, user_id: session.user.id }).select().single()
+    if (result.error) { notify(`ট্রান্সফার সংরক্ষণ হয়নি: ${result.error.message}`); return }
+    const saved = { id: result.data.id, fromWalletId: result.data.from_wallet_id, toWalletId: result.data.to_wallet_id, amount: Number(result.data.amount), date: result.data.transfer_date, note: result.data.note || '' }
+    setWalletTransfers(current => editingTransferId ? current.map(item => item.id === saved.id ? saved : item) : [saved, ...current])
+    setShowTransfer(false)
+    setEditingTransferId(null)
+    notify(editingTransferId ? 'ট্রান্সফার পরিবর্তন হয়েছে।' : 'ওয়ালেট ট্রান্সফার সফল হয়েছে। এটি আয় বা ব্যয় হিসেবে গণনা হবে না।')
+  }
+  async function deleteTransfer(id) {
+    if (!window.confirm('এই ট্রান্সফারটি মুছে ফেলতে চাও? দুই ওয়ালেটের ব্যালেন্স আগের অবস্থায় ফিরে যাবে।')) return
+    const { error } = await supabase.from('wallet_transfers').delete().eq('id', id).eq('user_id', session.user.id)
+    if (error) { notify(`ট্রান্সফার মুছে ফেলা যায়নি: ${error.message}`); return }
+    setWalletTransfers(current => current.filter(item => item.id !== id))
+    notify('ট্রান্সফার মুছে ফেলা হয়েছে।')
+  }
+  const walletTypeLabels = {
+    cash: 'নগদ টাকা',
+    bkash: 'বিকাশ',
+    nagad: 'নগদ',
+    rocket: 'রকেট',
+    bank: 'ব্যাংক',
+    other: 'অন্যান্য'
+  }
   const filteredTransactions = transactions
     .filter(t => {
       const query = search.trim().toLowerCase()
@@ -1040,10 +1216,10 @@ function App() {
     return {
       month: d.toLocaleDateString('bn-BD', { month: 'short' }),
       আয়: items
-        .filter(t => t.type === 'income')
+        .filter(t => t.type === 'income' && !nonIncomeCategories.includes(t.category))
         .reduce((s, t) => s + Number(t.amount), 0),
       ব্যয়: items
-        .filter(t => t.type === 'expense')
+        .filter(t => t.type === 'expense' && !nonExpenseCategories.includes(t.category))
         .reduce((s, t) => s + Number(t.amount), 0)
     }
   })
@@ -1565,6 +1741,66 @@ function App() {
             </section>
           </>
         )}
+        {/* WALLETS PAGE */}
+        {activePage === 'wallets' && (
+          <section className="panel page-panel">
+            <div className="panel-heading">
+              <div>
+                <h3>আমার ওয়ালেটসমূহ</h3>
+                <p>নগদ টাকা, মোবাইল ব্যাংকিং ও ব্যাংক অ্যাকাউন্টের হিসাব রাখো</p>
+              </div>
+              <div className="wallet-page-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button className="secondary-button" onClick={openTransfer}>
+                  <ArrowLeftRight size={18} /> টাকা ট্রান্সফার
+                </button>
+                <button className="primary-button" onClick={openAddWallet}>
+                  <Plus size={18} /> নতুন ওয়ালেট
+                </button>
+              </div>
+            </div>
+            <div className="wallet-total-card">
+              <span>সব ওয়ালেট মিলিয়ে মোট ব্যালেন্স</span>
+              <strong>{money(balance)}</strong>
+              <small>ওয়ালেটের শুরুর ব্যালেন্স ও রেকর্ড করা সব লেনদেনসহ</small>
+            </div>
+            {wallets.length === 0 ? (
+              <div className="empty wallet-empty">
+                এখনো কোনো ওয়ালেট যোগ করা হয়নি। বিকাশ, নগদ, রকেট, ব্যাংক বা হাতে থাকা নগদ টাকার জন্য ওয়ালেট তৈরি করো।
+              </div>
+            ) : (
+              <div className="wallet-grid">
+                {wallets.map(wallet => (
+                  <article className="wallet-card" key={wallet.id}>
+                    <div className="wallet-card-top">
+                      <div className="wallet-card-icon"><Wallet size={22} /></div>
+                      <div className="wallet-card-actions">
+                        <button className="icon-button" title="ওয়ালেট পরিবর্তন" onClick={() => openEditWallet(wallet)}><Pencil size={16} /></button>
+                        <button className="icon-button delete-button" title="ওয়ালেট মুছুন" onClick={() => deleteWallet(wallet.id)}><Trash2 size={16} /></button>
+                      </div>
+                    </div>
+                    <span className="wallet-type-label">{walletTypeLabels[wallet.wallet_type] || 'অন্যান্য'}</span>
+                    <h3>{wallet.name}</h3>
+                    <strong className="wallet-balance">{money(walletBalance(wallet))}</strong>
+                    <small>শুরুর ব্যালেন্স: {money(wallet.opening_balance)}</small>
+                  </article>
+                ))}
+              </div>
+            )}
+            {walletTransfers.length > 0 && (
+              <div className="wallet-tip">
+                <strong>সাম্প্রতিক ট্রান্সফার</strong>
+                {walletTransfers.slice(0, 5).map(item => {
+                  const from = wallets.find(w => w.id === item.fromWalletId)?.name || 'মুছে ফেলা ওয়ালেট'
+                  const to = wallets.find(w => w.id === item.toWalletId)?.name || 'মুছে ফেলা ওয়ালেট'
+                  return <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 0', borderBottom: '1px solid #e8edf2' }}><p style={{ margin: 0 }}>{from} → {to} · {money(item.amount)} · {item.date}{item.note ? ` · ${item.note}` : ''}</p><div style={{ display: 'flex', gap: 6 }}><button type="button" className="icon-button" title="ট্রান্সফার পরিবর্তন" onClick={() => openEditTransfer(item)}><Pencil size={15} /></button><button type="button" className="icon-button delete-button" title="ট্রান্সফার মুছুন" onClick={() => deleteTransfer(item.id)}><Trash2 size={15} /></button></div></div>
+                })}
+              </div>
+            )}
+            <div className="wallet-tip">
+              <strong>টিপস:</strong> নতুন আয় বা ব্যয় যোগ করার সময় সংশ্লিষ্ট ওয়ালেট নির্বাচন করলে প্রতিটি ওয়ালেটের ব্যালেন্স স্বয়ংক্রিয়ভাবে আপডেট হবে। ট্রান্সফার আয় বা ব্যয় হিসেবে গণনা হয় না।
+            </div>
+          </section>
+        )}
         {/* TRANSACTIONS PAGE */}
         {activePage === 'transactions' && (
           <section className="panel page-panel">
@@ -1580,6 +1816,12 @@ function App() {
                 <Plus size={18} /> যোগ করো
               </button>
             </div>
+            <div className="summary-grid" style={{ marginBottom: 18 }}>
+              <div className="summary-card"><span>তোমার কাছে পাওনা (ধার দিয়েছ)</span><h2>{money(receivableBalance)}</h2></div>
+              <div className="summary-card expense-card"><span>তোমার দেনা (ধার নিয়েছ)</span><h2>{money(payableBalance)}</h2></div>
+            </div>
+            <p className="wallet-form-hint" style={{ marginBottom: 14 }}>ধার দেওয়ার সময় ব্যয় → “ধার দেওয়া”, ধার নেওয়ার সময় আয় → “ধার নেওয়া” বেছে নাও। ফেরত পেলে “ধার ফেরত পাওয়া”, ফেরত দিলে “ধার ফেরত দেওয়া” বেছে নাও। লেনদেনের নামে শুধু ব্যক্তির নাম লিখো (যেমন: রহিম) এবং ফেরতের সময় একই নাম ব্যবহার করো। এই চারটি হিসাব সাধারণ আয়/ব্যয় ও বাজেটের হিসাবে ধরা হবে না, তবে সংশ্লিষ্ট ওয়ালেটের ব্যালেন্সে প্রভাব ফেলবে।</p>
+            {loanBalancesByPerson.length > 0 && <div className="wallet-tip" style={{ marginBottom: 16 }}><strong>ব্যক্তিভিত্তিক ধার-পাওনার হিসাব</strong>{loanBalancesByPerson.map(item => <p key={item.person} style={{ margin: '7px 0' }}>{item.person} — {item.receivable > 0 ? `তোমার কাছে পাওনা ${money(item.receivable)}` : ''}{item.receivable > 0 && item.payable > 0 ? ' · ' : ''}{item.payable > 0 ? `তোমার দেনা ${money(item.payable)}` : ''}</p>)}</div>}
             <div className="filters">
               <div className="search-box">
                 <Search size={18} />
@@ -1774,6 +2016,12 @@ function App() {
                 <Plus size={18} /> বাজেট যোগ
               </button>
             </div>
+            <div className="summary-grid" style={{ marginBottom: 18 }}>
+              <div className="summary-card"><span>এই মাসের মোট বাজেট</span><h2>{money(budgets.reduce((sum, item) => sum + item.amount, 0))}</h2></div>
+              <div className="summary-card income-card"><span>বাজেটের মধ্যে খরচ</span><h2>{money(budgets.reduce((sum, item) => { const spent = monthlyExpenseTransactions.filter(t => t.category === item.category).reduce((s, t) => s + Number(t.amount), 0); return sum + Math.min(spent, item.amount) }, 0))}</h2></div>
+              <div className="summary-card expense-card"><span>বাজেট ছাড়ানো অতিরিক্ত</span><h2>{money(budgets.reduce((sum, item) => { const spent = monthlyExpenseTransactions.filter(t => t.category === item.category).reduce((s, t) => s + Number(t.amount), 0); return sum + Math.max(0, spent - item.amount) }, 0))}</h2></div>
+              <div className="summary-card"><span>বাজেট ছাড়া খরচ</span><h2>{money(monthlyExpenseTransactions.filter(t => !budgets.some(b => b.category === t.category)).reduce((sum, t) => sum + Number(t.amount), 0))}</h2></div>
+            </div>
             {budgetAlerts.length > 0 && (
               <section className="budget-alerts" aria-live="polite">
                 <div className="budget-alerts-heading">
@@ -1831,9 +2079,13 @@ function App() {
               const spent = monthlyTransactions
                 .filter(t =>
                   t.type === 'expense' &&
+                  !nonExpenseCategories.includes(t.category) &&
                   t.category === b.category
                 )
                 .reduce((s, t) => s + Number(t.amount), 0)
+              const withinBudget = Math.min(spent, b.amount)
+              const extraSpent = Math.max(0, spent - b.amount)
+              const remainingBudget = Math.max(0, b.amount - spent)
               const percent = b.amount > 0
                 ? Math.min(100, spent / b.amount * 100)
                 : 0
@@ -1852,6 +2104,11 @@ function App() {
                       }`}
                       style={{ width: `${percent}%` }}
                     />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginTop: 9, fontSize: 13 }}>
+                    <span style={{ color: '#16845b' }}>বাজেটের মধ্যে: {money(withinBudget)}</span>
+                    <span style={{ color: extraSpent > 0 ? '#c65353' : '#718096' }}>অতিরিক্ত: {money(extraSpent)}</span>
+                    <span style={{ color: '#718096' }}>বাকি: {money(remainingBudget)}</span>
                   </div>
                   <div className="budget-actions">
                     <small>{Math.round(percent)}% ব্যবহৃত</small>
@@ -1965,8 +2222,7 @@ function App() {
                 <span>মোট আয়</span>
                 <h2>
                   {money(
-                    transactions
-                      .filter(t => t.type === 'income')
+                    reportIncomeTransactions
                       .reduce((s, t) => s + Number(t.amount), 0)
                   )}
                 </h2>
@@ -1975,8 +2231,7 @@ function App() {
                 <span>মোট ব্যয়</span>
                 <h2>
                   {money(
-                    transactions
-                      .filter(t => t.type === 'expense')
+                    reportExpenseTransactions
                       .reduce((s, t) => s + Number(t.amount), 0)
                   )}
                 </h2>
@@ -2192,6 +2447,22 @@ function App() {
                 <option key={c}>{c}</option>
               ))}
             </select>
+            {form.category === 'বাসা থেকে টাকা' && <p className="wallet-form-hint">বাসা/পরিবার থেকে পাওয়া টাকা এখানে যোগ করো। লেনদেনের নামে কে টাকা পাঠিয়েছে লিখতে পারো।</p>}
+            {form.category === 'বাসায় টাকা পাঠানো' && <p className="wallet-form-hint">বাসায় বা পরিবারের কাউকে পাঠানো টাকার হিসাব এখানে রাখো।</p>}
+            {['ধার দেওয়া', 'ধার নেওয়া', 'ধার ফেরত পাওয়া', 'ধার ফেরত দেওয়া'].includes(form.category) && <p className="wallet-form-hint">লেনদেনের নামে ব্যক্তির নাম লিখো, যেমন: রহিম। ধার দেওয়া/নেওয়া ও ফেরত দেওয়ার হিসাব আলাদা থাকবে; সাধারণ আয়-ব্যয় বা বাজেটের সঙ্গে মিশবে না।</p>}
+            <label>কোন ওয়ালেট থেকে/তে?</label>
+            <select
+              value={form.walletId}
+              onChange={e => setForm({ ...form, walletId: e.target.value })}
+            >
+              <option value="">ওয়ালেট নির্ধারণ করিনি</option>
+              {wallets.map(wallet => (
+                <option key={wallet.id} value={wallet.id}>{wallet.name} ({walletTypeLabels[wallet.wallet_type]})</option>
+              ))}
+            </select>
+            {wallets.length === 0 && (
+              <p className="wallet-form-hint">ওয়ালেট ব্যবহার করতে আগে “ওয়ালেট” মেনু থেকে একটি ওয়ালেট তৈরি করো।</p>
+            )}
             <label>তারিখ</label>
             <input
               required
@@ -2210,6 +2481,61 @@ function App() {
                 ? 'পরিবর্তন সংরক্ষণ'
                 : 'লেনদেন সংরক্ষণ করো'}
             </button>
+          </form>
+        </div>
+      )}
+      {/* WALLET TRANSFER MODAL */}
+      {showTransfer && (
+        <div className="modal-backdrop" onClick={() => { setShowTransfer(false); setEditingTransferId(null) }}>
+          <form className="modal" onSubmit={saveTransfer} onClick={e => e.stopPropagation()}>
+            <div className="modal-heading">
+              <div><h3>{editingTransferId ? 'ট্রান্সফার পরিবর্তন' : 'ওয়ালেট ট্রান্সফার'}</h3><p>এক ওয়ালেট থেকে অন্য ওয়ালেটে টাকা পাঠাও</p></div>
+              <button type="button" className="icon-button" onClick={() => { setShowTransfer(false); setEditingTransferId(null) }}><X /></button>
+            </div>
+            <label>যে ওয়ালেট থেকে পাঠাবে</label>
+            <select required value={transferForm.fromWalletId} onChange={e => setTransferForm(current => ({ ...current, fromWalletId: e.target.value }))}>
+              {wallets.map(wallet => <option key={wallet.id} value={wallet.id}>{wallet.name} · ব্যালেন্স {money(walletBalance(wallet))}</option>)}
+            </select>
+            <label>যে ওয়ালেটে পাবে</label>
+            <select required value={transferForm.toWalletId} onChange={e => setTransferForm(current => ({ ...current, toWalletId: e.target.value }))}>
+              {wallets.filter(wallet => wallet.id !== transferForm.fromWalletId).map(wallet => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}
+            </select>
+            <label>পরিমাণ (টাকা)</label>
+            <input required type="number" min="1" max={MAX_AMOUNT} step="any" placeholder="যেমন: ৫০০" value={transferForm.amount} onChange={e => setTransferForm(current => ({ ...current, amount: e.target.value }))} />
+            <label>তারিখ</label>
+            <input required type="date" value={transferForm.date} onChange={e => setTransferForm(current => ({ ...current, date: e.target.value }))} />
+            <label>নোট (ঐচ্ছিক)</label>
+            <input maxLength={120} placeholder="যেমন: নিজের বিকাশে পাঠালাম" value={transferForm.note} onChange={e => setTransferForm(current => ({ ...current, note: e.target.value }))} />
+            <p className="wallet-form-hint">এই ট্রান্সফার মোট আয় বা ব্যয় পরিবর্তন করবে না। শুধু দুই ওয়ালেটের ব্যালেন্স বদলাবে।</p>
+            <button className="primary-button submit-button" type="submit">{editingTransferId ? 'পরিবর্তন সংরক্ষণ' : 'ট্রান্সফার নিশ্চিত করো'}</button>
+          </form>
+        </div>
+      )}
+      {/* WALLET MODAL */}
+      {showWallet && (
+        <div className="modal-backdrop" onClick={() => { setShowWallet(false); setEditingWalletId(null) }}>
+          <form className="modal" onSubmit={saveWallet} onClick={e => e.stopPropagation()}>
+            <div className="modal-heading">
+              <div>
+                <h3>{editingWalletId ? 'ওয়ালেট পরিবর্তন' : 'নতুন ওয়ালেট তৈরি'}</h3>
+                <p>তোমার টাকা কোথায় রাখা আছে তা যোগ করো</p>
+              </div>
+              <button type="button" className="icon-button" onClick={() => { setShowWallet(false); setEditingWalletId(null) }}><X /></button>
+            </div>
+            <label>ওয়ালেটের নাম</label>
+            <input required maxLength={60} value={walletForm.name} placeholder="যেমন: আমার বিকাশ" onChange={e => setWalletForm({ ...walletForm, name: e.target.value })} />
+            <label>ওয়ালেটের ধরন</label>
+            <select value={walletForm.wallet_type} onChange={e => setWalletForm({ ...walletForm, wallet_type: e.target.value })}>
+              <option value="cash">নগদ টাকা</option>
+              <option value="bkash">বিকাশ</option>
+              <option value="nagad">নগদ</option>
+              <option value="rocket">রকেট</option>
+              <option value="bank">ব্যাংক</option>
+              <option value="other">অন্যান্য</option>
+            </select>
+            <label>শুরুর ব্যালেন্স (টাকা)</label>
+            <input required type="number" min="0" max={MAX_AMOUNT} step="any" value={walletForm.opening_balance} onChange={e => setWalletForm({ ...walletForm, opening_balance: e.target.value })} />
+            <button className="primary-button submit-button" type="submit">{editingWalletId ? 'পরিবর্তন সংরক্ষণ' : 'ওয়ালেট সংরক্ষণ'}</button>
           </form>
         </div>
       )}
