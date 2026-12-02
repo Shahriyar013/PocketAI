@@ -1140,40 +1140,51 @@ function App() {
     transactions.reduce((sum, t) => sum + (
       t.type === 'income' ? Number(t.amount) : -Number(t.amount)
     ), 0)
-  const walletBalance = wallet => Number(wallet.opening_balance || 0) +
-    transactions.filter(t => t.walletId === wallet.id).reduce((sum, t) =>
-      sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0) +
-    walletTransfers.filter(t => t.toWalletId === wallet.id).reduce((sum, t) => sum + t.amount, 0) -
-    walletTransfers.filter(t => t.fromWalletId === wallet.id).reduce((sum, t) => sum + t.amount, 0)
+  const walletBalance = wallet => {
+    const walletId = String(wallet.id)
+    return Number(wallet.opening_balance || 0) +
+      transactions.filter(t => String(t.walletId || '') === walletId).reduce((sum, t) =>
+        sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0) +
+      walletTransfers.filter(t => String(t.toWalletId || '') === walletId).reduce((sum, t) => sum + Number(t.amount), 0) -
+      walletTransfers.filter(t => String(t.fromWalletId || '') === walletId).reduce((sum, t) => sum + Number(t.amount), 0)
+  }
   function openTransfer() {
     if (wallets.length < 2) { notify('ট্রান্সফারের জন্য কমপক্ষে দুটি ওয়ালেট তৈরি করো।'); return }
+    const firstWalletId = String(wallets[0].id)
+    const secondWalletId = String(wallets.find(wallet => String(wallet.id) !== firstWalletId)?.id || '')
     setEditingTransferId(null)
-    setTransferForm({ fromWalletId: wallets[0].id, toWalletId: wallets[1].id, amount: '', date: today, note: '' })
+    setTransferForm({ fromWalletId: firstWalletId, toWalletId: secondWalletId, amount: '', date: today, note: '' })
     setShowTransfer(true)
   }
   function openEditTransfer(item) {
     setEditingTransferId(item.id)
-    setTransferForm({ fromWalletId: item.fromWalletId || '', toWalletId: item.toWalletId || '', amount: String(item.amount), date: item.date, note: item.note || '' })
+    setTransferForm({ fromWalletId: String(item.fromWalletId || ''), toWalletId: String(item.toWalletId || ''), amount: String(item.amount), date: item.date, note: item.note || '' })
     setShowTransfer(true)
   }
   async function saveTransfer(e) {
     e.preventDefault()
+    const fromWalletId = String(transferForm.fromWalletId || '')
+    const toWalletId = String(transferForm.toWalletId || '')
     const amount = Number(transferForm.amount)
-    if (!transferForm.fromWalletId || !transferForm.toWalletId || transferForm.fromWalletId === transferForm.toWalletId) {
+    if (!fromWalletId || !toWalletId || fromWalletId === toWalletId) {
       notify('আলাদা দুটি ওয়ালেট নির্বাচন করো।'); return
     }
+    const source = wallets.find(wallet => String(wallet.id) === fromWalletId)
+    const destination = wallets.find(wallet => String(wallet.id) === toWalletId)
+    if (!source || !destination) { notify('নির্বাচিত ওয়ালেট পাওয়া যায়নি। তালিকা থেকে আবার নির্বাচন করো।'); return }
     if (!isValidAmount(amount) || !isValidDate(transferForm.date)) { notify('টাকার পরিমাণ ও তারিখ সঠিকভাবে দাও।'); return }
-    const source = wallets.find(w => w.id === transferForm.fromWalletId)
-    const oldTransfer = editingTransferId ? walletTransfers.find(t => t.id === editingTransferId) : null
-    const availableBalance = source ? walletBalance(source) + (oldTransfer?.fromWalletId === source.id ? Number(oldTransfer.amount) : 0) - (oldTransfer?.toWalletId === source.id ? Number(oldTransfer.amount) : 0) : 0
-    if (!source || availableBalance < amount) { notify('এই ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।'); return }
+    const oldTransfer = editingTransferId ? walletTransfers.find(item => item.id === editingTransferId) : null
+    const oldSourceId = String(oldTransfer?.fromWalletId || '')
+    const oldDestinationId = String(oldTransfer?.toWalletId || '')
+    const availableBalance = walletBalance(source) + (oldSourceId === fromWalletId ? Number(oldTransfer.amount) : 0) - (oldDestinationId === fromWalletId ? Number(oldTransfer.amount) : 0)
+    if (availableBalance < amount) { notify(`এই ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই। বর্তমান ব্যবহারযোগ্য ব্যালেন্স ${money(Math.max(0, availableBalance))}।`); return }
     if (transferForm.note && !isValidText(transferForm.note, 120)) { notify('নোট সর্বোচ্চ ১২০ অক্ষরের হতে পারে।'); return }
-    const payload = { from_wallet_id: transferForm.fromWalletId, to_wallet_id: transferForm.toWalletId, amount, transfer_date: transferForm.date, note: transferForm.note.trim() || null }
+    const payload = { from_wallet_id: fromWalletId, to_wallet_id: toWalletId, amount, transfer_date: transferForm.date, note: transferForm.note.trim() || null }
     const result = editingTransferId
       ? await supabase.from('wallet_transfers').update(payload).eq('id', editingTransferId).eq('user_id', session.user.id).select().single()
       : await supabase.from('wallet_transfers').insert({ ...payload, user_id: session.user.id }).select().single()
     if (result.error) { notify(`ট্রান্সফার সংরক্ষণ হয়নি: ${result.error.message}`); return }
-    const saved = { id: result.data.id, fromWalletId: result.data.from_wallet_id, toWalletId: result.data.to_wallet_id, amount: Number(result.data.amount), date: result.data.transfer_date, note: result.data.note || '' }
+    const saved = { id: result.data.id, fromWalletId: String(result.data.from_wallet_id), toWalletId: String(result.data.to_wallet_id), amount: Number(result.data.amount), date: result.data.transfer_date, note: result.data.note || '' }
     setWalletTransfers(current => editingTransferId ? current.map(item => item.id === saved.id ? saved : item) : [saved, ...current])
     setShowTransfer(false)
     setEditingTransferId(null)
@@ -2493,12 +2504,21 @@ function App() {
               <button type="button" className="icon-button" onClick={() => { setShowTransfer(false); setEditingTransferId(null) }}><X /></button>
             </div>
             <label>যে ওয়ালেট থেকে পাঠাবে</label>
-            <select required value={transferForm.fromWalletId} onChange={e => setTransferForm(current => ({ ...current, fromWalletId: e.target.value }))}>
-              {wallets.map(wallet => <option key={wallet.id} value={wallet.id}>{wallet.name} · ব্যালেন্স {money(walletBalance(wallet))}</option>)}
+            <select required value={transferForm.fromWalletId} onChange={e => {
+              const nextFromId = String(e.target.value)
+              setTransferForm(current => ({
+                ...current,
+                fromWalletId: nextFromId,
+                toWalletId: String(current.toWalletId) === nextFromId
+                  ? String(wallets.find(wallet => String(wallet.id) !== nextFromId)?.id || '')
+                  : current.toWalletId
+              }))
+            }}>
+              {wallets.map(wallet => <option key={wallet.id} value={String(wallet.id)}>{wallet.name} · ব্যালেন্স {money(walletBalance(wallet))}</option>)}
             </select>
             <label>যে ওয়ালেটে পাবে</label>
-            <select required value={transferForm.toWalletId} onChange={e => setTransferForm(current => ({ ...current, toWalletId: e.target.value }))}>
-              {wallets.filter(wallet => wallet.id !== transferForm.fromWalletId).map(wallet => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}
+            <select required value={transferForm.toWalletId} onChange={e => setTransferForm(current => ({ ...current, toWalletId: String(e.target.value) }))}>
+              {wallets.filter(wallet => String(wallet.id) !== String(transferForm.fromWalletId)).map(wallet => <option key={wallet.id} value={String(wallet.id)}>{wallet.name}</option>)}
             </select>
             <label>পরিমাণ (টাকা)</label>
             <input required type="number" min="1" max={MAX_AMOUNT} step="any" placeholder="যেমন: ৫০০" value={transferForm.amount} onChange={e => setTransferForm(current => ({ ...current, amount: e.target.value }))} />
