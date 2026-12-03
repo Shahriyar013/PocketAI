@@ -918,6 +918,8 @@ function App() {
       .reduce((sum, t) => sum + Number(t.amount), 0)
     const totalExpense = reportExpenseTransactions
       .reduce((sum, t) => sum + Number(t.amount), 0)
+    const totalReceivable = loanBalancesByPerson.reduce((sum, item) => sum + item.receivable, 0)
+    const totalPayable = loanBalancesByPerson.reduce((sum, item) => sum + item.payable, 0)
     const escapeHTML = value => String(value ?? '').replace(/[&<>\"']/g, char => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
     }[char]))
@@ -954,6 +956,8 @@ function App() {
           th { background: #f1f5f9; font-weight: 700; }
           td.amount { text-align: right; white-space: nowrap; }
           td.empty { text-align: center; padding: 18px; color: #64748b; }
+          .report-note { margin: -10px 0 22px; padding: 10px 12px; border-left: 3px solid #0f4c81; background: #f1f5f9; color: #475569; font-size: 10px; line-height: 1.7; }
+          .loan-summary { margin-bottom: 22px; }
           .footer { margin-top: 18px; color: #94a3b8; font-size: 10px; text-align: center; }
           @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
         </style>
@@ -962,11 +966,20 @@ function App() {
         <h1>📊 PocketAI — আর্থিক রিপোর্ট</h1>
         <p class="subtitle">রিপোর্ট তৈরির তারিখ: ${escapeHTML(getLocalDateString())}</p>
         <div class="summary">
-          <div class="summary-card"><span>মোট ব্যালেন্স</span><strong>${escapeHTML(money(totalIncome - totalExpense + wallets.reduce((sum, wallet) => sum + Number(wallet.opening_balance || 0), 0)))}</strong></div>
+          <div class="summary-card"><span>বর্তমান ওয়ালেট ব্যালেন্স</span><strong>${escapeHTML(money(balance))}</strong></div>
           <div class="summary-card"><span>মোট আয়</span><strong>${escapeHTML(money(totalIncome))}</strong></div>
           <div class="summary-card"><span>মোট ব্যয়</span><strong>${escapeHTML(money(totalExpense))}</strong></div>
         </div>
-        <h2>সকল লেনদেন</h2>
+        <p class="report-note">ব্যালেন্সে শুরুর ব্যালেন্সসহ সব নগদ লেনদেন (ধার নেওয়া/দেওয়া ও ফেরতসহ) অন্তর্ভুক্ত। আয় ও ব্যয়ের সারাংশে ধারকে আয় বা ব্যয় হিসেবে ধরা হয়নি। তাই ব্যালেন্সকে শুধু মোট আয় − মোট ব্যয় দিয়ে হিসাব করা হয় না।</p>
+        <h2>ধার-পাওনার সারাংশ</h2>
+        <table class="loan-summary">
+          <thead><tr><th>বিবরণ</th><th>পরিমাণ</th></tr></thead>
+          <tbody>
+            <tr><td>তোমার কাছে পাওনা (ধার দিয়েছ)</td><td class="amount">${escapeHTML(money(totalReceivable))}</td></tr>
+            <tr><td>তোমার দেনা (ধার নিয়েছ)</td><td class="amount">${escapeHTML(money(totalPayable))}</td></tr>
+          </tbody>
+        </table>
+        <h2 style="margin-top:22px">সকল লেনদেন</h2>
         <table>
           <thead><tr><th>#</th><th>শিরোনাম</th><th>ধরন</th><th>ক্যাটাগরি</th><th>পরিমাণ</th><th>তারিখ</th></tr></thead>
           <tbody>${transactionRows}</tbody>
